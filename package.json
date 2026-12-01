@@ -1,0 +1,25 @@
+{
+  "name": "@lahiru98s/smtp-tester",
+  "version": "1.1.2",
+  "description": "Test SMTP connectivity with a real handshake and per-step diagnostics",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nooblk-98/smtp-tester.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "smtp-tester": "npm/cli.cjs"
+  },
+  "files": [
+    "npm/cli.cjs",
+    "dist/npm/"
+  ],
+  "scripts": {
+    "prepack": "node npm/build.cjs"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

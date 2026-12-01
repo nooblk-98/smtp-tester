@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -22,7 +23,7 @@ const testMessageTemplate = "From: %s\r\n" +
 	"\r\n" +
 	"This is a test email sent by smtp-tester to verify SMTP connectivity.\r\n"
 
-const version = "1.0.0"
+var version = "1.0.0"
 
 type config struct {
 	host        string
@@ -56,7 +57,7 @@ func main() {
 
 func parseFlags() config {
 	var cfg config
-	var showVersion bool
+	var showVersion, passwordStdin bool
 
 	flag.StringVar(&cfg.host, "smtphost", "", "SMTP server host (required)")
 	flag.StringVar(&cfg.host, "host", "", "Alias for -smtphost")
@@ -65,7 +66,8 @@ func parseFlags() config {
 	flag.StringVar(&cfg.receiver, "receiver", "", "Receiver (RCPT TO) address (required)")
 	flag.StringVar(&cfg.receiver, "recipient", "", "Alias for -receiver")
 	flag.StringVar(&cfg.username, "user", "", "Username for AUTH (optional)")
-	flag.StringVar(&cfg.password, "password", "", "Password for AUTH (optional)")
+	flag.StringVar(&cfg.password, "password", "", "Password for AUTH (prefer -password-stdin)")
+	flag.BoolVar(&passwordStdin, "password-stdin", false, "Read the AUTH password from the first line of stdin")
 	flag.DurationVar(&cfg.timeout, "timeout", 10*time.Second, "Connection/command timeout")
 	flag.BoolVar(&cfg.useTLS, "tls", false, "Connect using implicit TLS (e.g. port 465)")
 	flag.BoolVar(&cfg.useStartTLS, "starttls", true, "Upgrade with STARTTLS if the server offers it")
@@ -102,6 +104,30 @@ func parseFlags() config {
 		fmt.Fprintf(os.Stderr, "Missing required flag(s): %s\n\n", strings.Join(missing, ", "))
 		flag.Usage()
 		os.Exit(2)
+	}
+
+	if passwordStdin {
+		hasPasswordFlag := false
+		flag.Visit(func(f *flag.Flag) {
+			if f.Name == "password" {
+				hasPasswordFlag = true
+			}
+		})
+		if hasPasswordFlag || cfg.username == "" {
+			fmt.Fprintln(os.Stderr, "--password-stdin requires --user and cannot be combined with --password")
+			os.Exit(2)
+		}
+
+		input := bufio.NewScanner(os.Stdin)
+		if !input.Scan() {
+			fmt.Fprintln(os.Stderr, "Could not read a password line from stdin (missing input, read error, or line too long)")
+			os.Exit(2)
+		}
+		cfg.password = input.Text()
+		if cfg.password == "" {
+			fmt.Fprintln(os.Stderr, "Password line from stdin is empty")
+			os.Exit(2)
+		}
 	}
 
 	return cfg

@@ -4,13 +4,18 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch: {}
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   bump-version:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.compute.outputs.version }}
@@ -21,9 +26,16 @@ jobs:
 
       - name: Compute next version
         id: compute
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            echo "version=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "Expected a stable release tag in vMAJOR.MINOR.PATCH format" >&2
+              exit 1
+            fi
+            echo "version=$REF_NAME" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -43,6 +55,7 @@ jobs:
           echo "version=$new" >> "$GITHUB_OUTPUT"
 
   build:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -86,6 +99,8 @@ jobs:
           path: ${{ env.BIN_PATH }}
 
   release:
+    permissions:
+      contents: write
     needs: [bump-version, build]
     runs-on: ubuntu-latest
     steps:
@@ -104,9 +119,11 @@ jobs:
           files: dist/*
 
   release-latest:
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -123,9 +140,11 @@ jobs:
           files: dist/*
 
   publish-latest:
+    permissions:
+      contents: write
     needs: build
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -149,3 +168,93 @@ jobs:
           else
             echo "No binary changes to commit."
           fi
+
+  npm-pack:
+    needs: bump-version
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.bump-version.result == 'success') }}
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.8"
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Pack native executables
+        id: pack
+        env:
+          RELEASE_TAG: ${{ needs.bump-version.outputs.version }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            npm version "${RELEASE_TAG#v}" --no-git-tag-version --allow-same-version
+          fi
+          version=$(node -p 'require("./package.json").version')
+          go test ./...
+          go vet ./...
+          npm pack
+          mv "lahiru98s-smtp-tester-$version.tgz" smtp-tester-npm.tgz
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-package
+          path: smtp-tester-npm.tgz
+          if-no-files-found: error
+
+  npm-smoke:
+    needs: npm-pack
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, arch: x64 }
+          - { os: ubuntu-24.04-arm, arch: arm64 }
+          - { os: macos-15-intel, arch: x64 }
+          - { os: macos-15, arch: arm64 }
+          - { os: windows-2025, arch: x64 }
+          - { os: windows-11-arm, arch: arm64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          architecture: ${{ matrix.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - name: Run packaged executable
+        shell: bash
+        env:
+          VERSION: ${{ needs.npm-pack.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+          npm_config_ignore_scripts: "true"
+          npm_config_cache: ${{ runner.temp }}/smtp-tester-npm-cache
+        run: |
+          test "$(node -p 'process.arch')" = "$ARCH"
+          actual=$(npx --yes --package=./smtp-tester-npm.tgz smtp-tester --version)
+          test "${actual%$'\r'}" = "smtp-tester $VERSION"
+
+  npm-publish:
+    needs: [release, npm-pack, npm-smoke]
+    if: github.repository == 'nooblk-98/smtp-tester' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-package
+      - name: Publish tested tarball
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ./smtp-tester-npm.tgz --access public --provenance --ignore-scripts

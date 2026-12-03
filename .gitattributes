@@ -1,5 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
 
+# The piped runner must keep LF line endings; CRLF breaks `curl ... | sh`.
+*.sh text eol=lf
+
 # Prebuilt binaries must never be touched by line-ending normalization
 bin/* binary

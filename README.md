@@ -1,21 +1,15 @@
 # smtp-tester
 
-A tiny, dependency-free command-line tool for testing SMTP server connectivity. It performs a real SMTP handshake — connect, `EHLO`, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO` — and reports exactly where it succeeds or fails, without sending an actual email unless you ask it to.
+A small, dependency-free command-line tool that tests SMTP connectivity by performing a real handshake: connect, `EHLO`, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`. It reports exactly where the handshake succeeds or fails, and sends no message unless you pass `--send`.
 
-No installation is required: prebuilt binaries for Linux, macOS, and Windows are published automatically on every push, so you can download and run a single executable on any machine.
+- Single static binary. No runtime, Node or Docker.
+- Per-step errors, not just a generic timeout.
+- Safe by default: stops after `RCPT TO` and sends `RSET`.
+- Script-friendly exit codes.
 
-## Why
+## Quick start (one line)
 
-Diagnosing "email isn't sending" problems usually means reaching for a full mail client, writing a throwaway script, or digging through application logs. `smtp-tester` isolates the SMTP layer so you can answer a narrow question fast: can this host, on this port, with these credentials, actually talk to the mail server?
-
-- Single static binary, no runtime or dependencies to install.
-- Reports failures per SMTP step (connect, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`), not just a generic timeout.
-- Safe by default — it does not send a message unless you explicitly pass `--send`.
-- Scriptable: exits `0` on success, `1` on failure, and `2` on bad usage.
-
-## One-command run
-
-Nothing to install: no Go, Node or Docker required. These commands use `curl` (present on macOS and most Linux distributions) to download the matching prebuilt binary into a fresh temporary folder, verify its SHA-256 checksum, run it with your arguments, and delete the folder afterwards. The binary is fetched to a temporary folder and removed when the run finishes; the checksum is verified before anything executes, and a missing or mismatched checksum aborts the run.
+Nothing to install. These commands download the matching prebuilt binary from the `latest` release into a fresh temporary folder, verify its SHA-256 checksum, run it with your arguments, and delete the folder. `curl` is required on Linux and macOS; PowerShell handles the download on Windows.
 
 **Linux and macOS** (amd64 and arm64):
 
@@ -29,13 +23,16 @@ curl -fsSL https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.sh |
 & ([scriptblock]::Create((irm https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.ps1))) --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
 ```
 
-On Windows ARM64 the x64 build is used under emulation.
+On Windows ARM64 the x64 build runs under emulation.
 
-### Passing the password safely
+> [!IMPORTANT]
+> These one-line commands work only after this runner is merged to `main` and the next release workflow has run: the raw URL reads `main`, and each release must publish the `SHA256SUMS` file the runners verify against.
 
-The runner is piped into the shell, so stdin is not available to the binary and there is no interactive password prompt. Do not type a literal password into the command: it would be saved in your shell history and visible in the process list. Use the silent prompt below instead; the password stays in a subshell and is never exported to your parent shell.
+## Passing the password safely
 
-**bash / zsh** - these snippets target bash and zsh, the default interactive shells on macOS and on most Linux distributions:
+The runners take arguments only; the tester has no interactive password prompt. Do not put a literal password in the command: it would be saved in your shell history and visible in the process list. Use the silent prompt for your shell instead.
+
+**bash / zsh** — the default interactive shells on macOS and most Linux distributions:
 
 ```sh
 (
@@ -51,6 +48,8 @@ The runner is piped into the shell, so stdin is not available to the binary and 
 **PowerShell (5.1 and 7+):**
 
 ```powershell
+$hadPassword = Test-Path Env:SMTP_PASSWORD
+$previousPassword = $env:SMTP_PASSWORD
 $bstr = [IntPtr]::Zero
 try {
     $secure = Read-Host -AsSecureString -Prompt 'SMTP password'
@@ -59,86 +58,23 @@ try {
     & ([scriptblock]::Create((irm https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.ps1))) --host=smtp.gmail.com --user=me@example.com --sender=me@example.com --receiver=you@example.com
 }
 finally {
-    Remove-Item Env:SMTP_PASSWORD -ErrorAction SilentlyContinue
+    if ($hadPassword) {
+        $env:SMTP_PASSWORD = $previousPassword
+    }
+    else {
+        Remove-Item Env:SMTP_PASSWORD -ErrorAction SilentlyContinue
+    }
     if ($bstr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
 }
 ```
 
-`read -rs` hides the typed characters, `-r` keeps backslashes, and `IFS=` keeps leading and trailing spaces. The subshell exits before the run if the read fails or is interrupted, so Ctrl+C does not run the tester, and the `EXIT` trap restores terminal echo. `Read-Host -AsSecureString` does the equivalent on Windows; the `finally` block removes the environment variable and frees the BSTR even on an error or interrupt. `SMTP_PASSWORD` is used only when `--password` is empty, so an explicit `--password` still wins, but avoid it because it can leak through history or the process list. Neither the runner nor the tester writes the password to disk.
+`read -rs` hides the typed characters, `-r` keeps backslashes, and `IFS=` keeps leading and trailing spaces. The subshell exits before the run if the read fails or is interrupted, so Ctrl+C does not run the tester, and the `EXIT` trap restores terminal echo. On Windows, `Read-Host -AsSecureString` hides input; the `finally` block restores any earlier `SMTP_PASSWORD`, removes the variable when there was none, and frees the BSTR even on an error or interrupt.
 
-Both commands return the tester's own exit code (`0` success, `1` failure, `2` bad usage), so they work in scripts.
+`SMTP_PASSWORD` is used only when `--password` is empty, so an explicit `--password` still wins, but avoid it because it can leak through history or the process list. Neither the runner nor the tester writes the password to disk.
 
-> [!IMPORTANT]
-> These one-line commands work only after this runner is merged to `main` and the next release workflow has run: the raw URL reads `main`, and each release must publish the `SHA256SUMS` file the runners verify against.
+`run.sh` exits with the tester's status. `run.ps1` sets `$LASTEXITCODE` to it and never calls `exit`, so it cannot close your shell; both work in scripts.
 
-> [!NOTE]
-> `SHA256SUMS` is downloaded from the same release as the binary. It catches corrupted or mismatched downloads, but it does not prove who published them; that would need a signature. If a run happens while a release is being updated, the binary and `SHA256SUMS` can briefly come from different builds and verification can fail; wait a minute and retry.
-
-### Download a binary instead
-
-Prefer to keep the executable? Download the asset for your platform from the [`latest` release](https://github.com/nooblk-98/smtp-tester/releases/tag/latest) — no build step required.
-
-**Linux (amd64):**
-
-```bash
-curl -fsSL -o smtp-tester https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-linux-amd64
-chmod +x smtp-tester
-```
-
-**macOS (Apple Silicon):**
-
-```bash
-curl -fsSL -o smtp-tester https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-darwin-arm64
-chmod +x smtp-tester
-```
-
-**Windows (PowerShell):**
-
-```powershell
-Invoke-WebRequest -Uri https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-windows-amd64.exe -OutFile smtp-tester.exe
-```
-
-Other available assets: `smtp-tester-linux-arm64` and `smtp-tester-darwin-amd64`. Every CI run also cuts a pinned, versioned [release](https://github.com/nooblk-98/smtp-tester/releases) (`v1.2.3`, ...) with the same assets, a `SHA256SUMS` file, and its own patch version, if you'd rather not track `latest`.
-
-> [!TIP]
-> Binaries are also committed to [`bin/`](bin/) on `main` on every build, so `raw.githubusercontent.com/nooblk-98/smtp-tester/main/bin/<file>` works as an alternative download source.
-
-### Testing the runner locally
-
-Both runners accept `SMTP_TESTER_BASE_URL` to override the download base URL, so you can point them at a local static server that hosts a locally built binary and a matching `SHA256SUMS` file. The default base URL is HTTPS (`https://github.com/nooblk-98/smtp-tester/releases/download/latest`). `http://` is accepted only through this explicit override, only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), and prints a warning; redirects from a loopback base may not leave loopback.
-
-```sh
-SMTP_TESTER_BASE_URL=http://127.0.0.1:8080 sh run.sh --version
-```
-
-```powershell
-$env:SMTP_TESTER_BASE_URL = 'http://127.0.0.1:8080'
-& ([scriptblock]::Create((Get-Content -Raw .\run.ps1))) --version
-```
-
-## Usage
-
-```bash
-smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [flags]
-```
-
-| Flag | Default | Description |
-| --- | --- | --- |
-| `--smtphost` | — | SMTP server host (required). `--host` is an alias. |
-| `--port` | `587` | SMTP server port. |
-| `--sender` | — | `MAIL FROM` address (required). |
-| `--receiver` | — | `RCPT TO` address (required). `--recipient` is an alias. |
-| `--user` | — | Username for `AUTH`, if the server requires authentication. |
-| `--password` | `SMTP_PASSWORD` | Password for `AUTH`. Falls back to the `SMTP_PASSWORD` environment variable when empty. |
-| `--tls` | `false` | Connect using implicit TLS (typically port `465`). |
-| `--starttls` | `true` | Upgrade the connection with `STARTTLS` if the server offers it. |
-| `--insecure` | `false` | Skip TLS certificate verification. Useful for self-signed or internal relays. |
-| `--timeout` | `10s` | Connection and command timeout. |
-| `--send` | `false` | Actually deliver a test email to `--receiver` instead of stopping at `RSET`. |
-| `--verbose` | `false` | Print each SMTP step as it happens. |
-| `--version` | — | Print the version and exit. |
-
-### Examples
+## Examples
 
 These examples assume `SMTP_PASSWORD` is set as described above. Avoid `--password` on the command line, where it can leak through history or the process list.
 
@@ -176,9 +112,98 @@ smtp-tester --smtphost=smtp.gmail.com --port=587 \
 > [!NOTE]
 > By default `smtp-tester` stops after `RCPT TO` and sends `RSET` — no message is transmitted. Pass `--send` to have it write a minimal test email via `DATA` and actually deliver it to `--receiver`.
 
-Exit codes are `0` on success, `1` on failure, and `2` for bad usage, making the tool easy to drop into scripts or CI health checks.
+> [!NOTE]
+> With `--starttls` (the default), the tester upgrades only when the server advertises `STARTTLS`; otherwise it continues in plaintext. Use `--tls` for implicit TLS (typically port `465`). `--insecure` skips certificate verification; use it only for trusted self-signed or internal relays.
 
-## Building from source
+## Options
+
+```bash
+smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [flags]
+```
+
+The Go flag parser accepts both `--flag` and `-flag`.
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--smtphost` | — | SMTP server host (required). `--host` is an alias. |
+| `--port` | `587` | SMTP server port. |
+| `--sender` | — | `MAIL FROM` address (required). |
+| `--receiver` | — | `RCPT TO` address (required). `--recipient` is an alias. |
+| `--user` | — | Username for `AUTH`. Authentication is attempted only when this is set. |
+| `--password` | — | Password for `AUTH`. Falls back to the `SMTP_PASSWORD` environment variable when empty. |
+| `--tls` | `false` | Connect using implicit TLS (typically port `465`). |
+| `--starttls` | `true` | Upgrade the connection with `STARTTLS` if the server offers it. |
+| `--insecure` | `false` | Skip TLS certificate verification. Useful for self-signed or internal relays. |
+| `--timeout` | `10s` | Connection and SMTP command deadline. |
+| `--send` | `false` | Actually deliver a test email to `--receiver` instead of stopping at `RSET`. |
+| `--verbose` | `false` | Print each SMTP step as it happens. |
+| `--version` | — | Print the compiled-in version string (for example `smtp-tester 1.0.0`) and exit. |
+
+Environment variables:
+
+| Variable | Read by | Description |
+| --- | --- | --- |
+| `SMTP_PASSWORD` | tester | Password fallback when `--password` is empty. |
+| `SMTP_TESTER_BASE_URL` | runners | Override the release download base URL. HTTPS, or HTTP on a loopback host for local testing. |
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The full handshake succeeded (and the test email was sent with `--send`), or an informational flag such as `--version` or `--help` was used. |
+| `1` | The run failed: connection, TLS, `AUTH`, `MAIL FROM`, `RCPT TO`, `DATA`, `RSET`, `QUIT`, or runner setup/checksum verification. |
+| `2` | Bad usage: a missing required flag or an invalid flag. |
+
+`run.sh` returns the tester's code as its own exit status. `run.ps1` puts it in `$LASTEXITCODE`; a runner setup failure also sets `1`.
+
+## How the runners work and security limits
+
+Both runners:
+
+1. Pick the asset for your OS and CPU. Windows ARM64 uses the x64 build.
+2. Download the binary and `SHA256SUMS` from the `latest` release (or the base URL you override for testing) into a fresh temporary directory.
+3. Refuse to run if the asset is missing from `SHA256SUMS`, or if its hash does not match.
+4. Run the tester with your arguments, then delete the temporary directory.
+
+`run.sh` requires `curl` and one of `sha256sum`, `shasum` or `openssl`. `run.ps1` enables TLS 1.2 for its downloads, which Windows PowerShell 5.1 needs. On both, downloads must use HTTPS. `SMTP_TESTER_BASE_URL` can point at an HTTP loopback URL (`127.0.0.1`, `localhost`, `[::1]`) for local testing; that prints a warning, and redirects from a loopback base may not leave loopback. URLs containing credentials are rejected, and redirects must stay on HTTPS (or on loopback for that override).
+
+> [!NOTE]
+> `SHA256SUMS` is downloaded from the same release as the binary. It catches corrupted or mismatched downloads, but it does not prove who published them; that would need a signature. If a run happens while a release is being updated, the binary and `SHA256SUMS` can briefly come from different builds and verification can fail; wait a minute and retry.
+
+## Manual download or build
+
+### Prebuilt binaries
+
+Download the asset for your platform from the [`latest` release](https://github.com/nooblk-98/smtp-tester/releases/tag/latest) — no build step required.
+
+**Linux (amd64):**
+
+```bash
+curl -fsSL -o smtp-tester https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-linux-amd64
+chmod +x smtp-tester
+```
+
+**macOS (Apple Silicon):**
+
+```bash
+curl -fsSL -o smtp-tester https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-darwin-arm64
+chmod +x smtp-tester
+```
+
+**Windows (PowerShell):**
+
+```powershell
+Invoke-WebRequest -Uri https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-windows-amd64.exe -OutFile smtp-tester.exe
+```
+
+Other available assets: `smtp-tester-linux-arm64` and `smtp-tester-darwin-amd64`.
+
+Each build workflow run on `main` also cuts a pinned, versioned [release](https://github.com/nooblk-98/smtp-tester/releases) (`v1.2.3`, ...) with the same assets, its own `SHA256SUMS`, and a patch version bumped from the highest `vMAJOR.MINOR.PATCH` tag.
+
+> [!TIP]
+> Binaries are also committed to [`bin/`](bin/) on `main` on every build, so `raw.githubusercontent.com/nooblk-98/smtp-tester/main/bin/<file>` works as an alternative download source.
+
+### Build from source
 
 Requires Go 1.22 or later.
 
@@ -186,12 +211,22 @@ Requires Go 1.22 or later.
 go build -o smtp-tester .
 ```
 
-## How releases are built
+## Development and local testing
 
-[`.github/workflows/build.yml`](.github/workflows/build.yml) cross-compiles the CLI for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64` on every push to `main` (and on version tags), then:
+Run the tests and build the CLI:
 
-1. Reads the highest existing `vMAJOR.MINOR.PATCH` git tag, bumps `PATCH` by one, and pushes the new tag (skipped when the run was itself triggered by pushing a `v*` tag — that tag is used as-is).
-2. Generates a `SHA256SUMS` file for all build assets.
-3. Cuts a pinned, versioned GitHub Release for that tag with the build assets and `SHA256SUMS`, and marks it as the repo's "Latest" release.
-4. Also publishes the binaries and `SHA256SUMS` as assets on the separate, rolling `latest` release (stable URL, always overwritten). This is what `run.sh` and `run.ps1` download from.
-5. Commits the binaries into [`bin/`](bin/) on `main` as a secondary distribution path.
+```bash
+go test ./...
+go build -o smtp-tester .
+```
+
+Both runners accept `SMTP_TESTER_BASE_URL` to override the download base URL, so you can point them at a local static server that hosts a locally built binary and a matching `SHA256SUMS` file. The default base URL is HTTPS (`https://github.com/nooblk-98/smtp-tester/releases/download/latest`). `http://` is accepted only through this explicit override, only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), and prints a warning.
+
+```sh
+SMTP_TESTER_BASE_URL=http://127.0.0.1:8080 sh run.sh --version
+```
+
+```powershell
+$env:SMTP_TESTER_BASE_URL = 'http://127.0.0.1:8080'
+& ([scriptblock]::Create((Get-Content -Raw .\run.ps1))) --version
+```

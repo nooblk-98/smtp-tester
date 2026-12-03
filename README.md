@@ -11,11 +11,72 @@ Diagnosing "email isn't sending" problems usually means reaching for a full mail
 - Single static binary, no runtime or dependencies to install.
 - Reports failures per SMTP step (connect, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`), not just a generic timeout.
 - Safe by default — it does not send a message unless you explicitly pass `--send`.
-- Scriptable: exits `0` on success and `1` on failure.
+- Scriptable: exits `0` on success, `1` on failure, and `2` on bad usage.
 
-## Quick start
+## One-command run
 
-Download the binary for your platform from the [`latest` release](https://github.com/nooblk-98/smtp-tester/releases/tag/latest) and run it — no build step required.
+Nothing to install: no Go, Node or Docker required. These commands use `curl` (present on macOS and most Linux distributions) to download the matching prebuilt binary into a fresh temporary folder, verify its SHA-256 checksum, run it with your arguments, and delete the folder afterwards. The binary is fetched to a temporary folder and removed when the run finishes; the checksum is verified before anything executes, and a missing or mismatched checksum aborts the run.
+
+**Linux and macOS** (amd64 and arm64):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.sh | sh -s -- --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
+```
+
+**Windows** (PowerShell 5.1 and 7+, x64 and ARM64):
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.ps1))) --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
+```
+
+On Windows ARM64 the x64 build is used under emulation.
+
+### Passing the password safely
+
+The runner is piped into the shell, so stdin is not available to the binary and there is no interactive password prompt. Do not type a literal password into the command: it would be saved in your shell history and visible in the process list. Use the silent prompt below instead; the password stays in a subshell and is never exported to your parent shell.
+
+**bash / zsh** - these snippets target bash and zsh, the default interactive shells on macOS and on most Linux distributions:
+
+```sh
+(
+  trap 'stty echo 2>/dev/null || true' EXIT
+  printf 'SMTP password: '
+  IFS= read -rs SMTP_PASSWORD || exit 130
+  printf '\n'
+  export SMTP_PASSWORD
+  curl -fsSL https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.sh | sh -s -- --host=smtp.gmail.com --user=me@example.com --sender=me@example.com --receiver=you@example.com
+)
+```
+
+**PowerShell (5.1 and 7+):**
+
+```powershell
+$bstr = [IntPtr]::Zero
+try {
+    $secure = Read-Host -AsSecureString -Prompt 'SMTP password'
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+    $env:SMTP_PASSWORD = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/nooblk-98/smtp-tester/main/run.ps1))) --host=smtp.gmail.com --user=me@example.com --sender=me@example.com --receiver=you@example.com
+}
+finally {
+    Remove-Item Env:SMTP_PASSWORD -ErrorAction SilentlyContinue
+    if ($bstr -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+}
+```
+
+`read -rs` hides the typed characters, `-r` keeps backslashes, and `IFS=` keeps leading and trailing spaces. The subshell exits before the run if the read fails or is interrupted, so Ctrl+C does not run the tester, and the `EXIT` trap restores terminal echo. `Read-Host -AsSecureString` does the equivalent on Windows; the `finally` block removes the environment variable and frees the BSTR even on an error or interrupt. `SMTP_PASSWORD` is used only when `--password` is empty, so an explicit `--password` still wins, but avoid it because it can leak through history or the process list. Neither the runner nor the tester writes the password to disk.
+
+Both commands return the tester's own exit code (`0` success, `1` failure, `2` bad usage), so they work in scripts.
+
+> [!IMPORTANT]
+> These one-line commands work only after this runner is merged to `main` and the next release workflow has run: the raw URL reads `main`, and each release must publish the `SHA256SUMS` file the runners verify against.
+
+> [!NOTE]
+> `SHA256SUMS` is downloaded from the same release as the binary. It catches corrupted or mismatched downloads, but it does not prove who published them; that would need a signature. If a run happens while a release is being updated, the binary and `SHA256SUMS` can briefly come from different builds and verification can fail; wait a minute and retry.
+
+### Download a binary instead
+
+Prefer to keep the executable? Download the asset for your platform from the [`latest` release](https://github.com/nooblk-98/smtp-tester/releases/tag/latest) — no build step required.
 
 **Linux (amd64):**
 
@@ -37,10 +98,23 @@ chmod +x smtp-tester
 Invoke-WebRequest -Uri https://github.com/nooblk-98/smtp-tester/releases/download/latest/smtp-tester-windows-amd64.exe -OutFile smtp-tester.exe
 ```
 
-Other available assets: `smtp-tester-linux-arm64` and `smtp-tester-darwin-amd64`. Every CI run also cuts a pinned, versioned [release](https://github.com/nooblk-98/smtp-tester/releases) (`v1.2.3`, ...) with the same assets and its own patch version, if you'd rather not track `latest`.
+Other available assets: `smtp-tester-linux-arm64` and `smtp-tester-darwin-amd64`. Every CI run also cuts a pinned, versioned [release](https://github.com/nooblk-98/smtp-tester/releases) (`v1.2.3`, ...) with the same assets, a `SHA256SUMS` file, and its own patch version, if you'd rather not track `latest`.
 
 > [!TIP]
 > Binaries are also committed to [`bin/`](bin/) on `main` on every build, so `raw.githubusercontent.com/nooblk-98/smtp-tester/main/bin/<file>` works as an alternative download source.
+
+### Testing the runner locally
+
+Both runners accept `SMTP_TESTER_BASE_URL` to override the download base URL, so you can point them at a local static server that hosts a locally built binary and a matching `SHA256SUMS` file. The default base URL is HTTPS (`https://github.com/nooblk-98/smtp-tester/releases/download/latest`). `http://` is accepted only through this explicit override, only for loopback hosts (`127.0.0.1`, `localhost`, `[::1]`), and prints a warning; redirects from a loopback base may not leave loopback.
+
+```sh
+SMTP_TESTER_BASE_URL=http://127.0.0.1:8080 sh run.sh --version
+```
+
+```powershell
+$env:SMTP_TESTER_BASE_URL = 'http://127.0.0.1:8080'
+& ([scriptblock]::Create((Get-Content -Raw .\run.ps1))) --version
+```
 
 ## Usage
 
@@ -55,7 +129,7 @@ smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [fla
 | `--sender` | — | `MAIL FROM` address (required). |
 | `--receiver` | — | `RCPT TO` address (required). `--recipient` is an alias. |
 | `--user` | — | Username for `AUTH`, if the server requires authentication. |
-| `--password` | — | Password for `AUTH`. |
+| `--password` | `SMTP_PASSWORD` | Password for `AUTH`. Falls back to the `SMTP_PASSWORD` environment variable when empty. |
 | `--tls` | `false` | Connect using implicit TLS (typically port `465`). |
 | `--starttls` | `true` | Upgrade the connection with `STARTTLS` if the server offers it. |
 | `--insecure` | `false` | Skip TLS certificate verification. Useful for self-signed or internal relays. |
@@ -66,6 +140,8 @@ smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [fla
 
 ### Examples
 
+These examples assume `SMTP_PASSWORD` is set as described above. Avoid `--password` on the command line, where it can leak through history or the process list.
+
 Check a handshake over STARTTLS without sending anything:
 
 ```bash
@@ -75,8 +151,9 @@ smtp-tester --smtphost=smtp.gmail.com --port=587 --sender=me@example.com --recei
 Implicit TLS on port 465, with authentication:
 
 ```bash
+# with SMTP_PASSWORD set as described above
 smtp-tester --smtphost=smtp.gmail.com --port=465 --tls \
-  --user=me@example.com --password=secret \
+  --user=me@example.com \
   --sender=me@example.com --receiver=you@example.com
 ```
 
@@ -90,15 +167,16 @@ smtp-tester --smtphost=mail.internal --port=25 --insecure --verbose \
 Actually deliver a test email:
 
 ```bash
+# with SMTP_PASSWORD set as described above
 smtp-tester --smtphost=smtp.gmail.com --port=587 \
-  --user=me@example.com --password=secret --send \
+  --user=me@example.com --send \
   --sender=me@example.com --receiver=you@example.com
 ```
 
 > [!NOTE]
 > By default `smtp-tester` stops after `RCPT TO` and sends `RSET` — no message is transmitted. Pass `--send` to have it write a minimal test email via `DATA` and actually deliver it to `--receiver`.
 
-Exit codes are `0` on success and `1` on failure, making the tool easy to drop into scripts or CI health checks.
+Exit codes are `0` on success, `1` on failure, and `2` for bad usage, making the tool easy to drop into scripts or CI health checks.
 
 ## Building from source
 
@@ -113,6 +191,7 @@ go build -o smtp-tester .
 [`.github/workflows/build.yml`](.github/workflows/build.yml) cross-compiles the CLI for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64` on every push to `main` (and on version tags), then:
 
 1. Reads the highest existing `vMAJOR.MINOR.PATCH` git tag, bumps `PATCH` by one, and pushes the new tag (skipped when the run was itself triggered by pushing a `v*` tag — that tag is used as-is).
-2. Cuts a pinned, versioned GitHub Release for that tag with the build assets, and marks it as the repo's "Latest" release.
-3. Also publishes the binaries as assets on the separate, rolling `latest` release (stable URL, always overwritten).
-4. Commits the binaries into [`bin/`](bin/) on `main` as a secondary distribution path.
+2. Generates a `SHA256SUMS` file for all build assets.
+3. Cuts a pinned, versioned GitHub Release for that tag with the build assets and `SHA256SUMS`, and marks it as the repo's "Latest" release.
+4. Also publishes the binaries and `SHA256SUMS` as assets on the separate, rolling `latest` release (stable URL, always overwritten). This is what `run.sh` and `run.ps1` download from.
+5. Commits the binaries into [`bin/`](bin/) on `main` as a secondary distribution path.

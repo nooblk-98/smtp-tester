@@ -77,6 +77,7 @@ func parseFlags() config {
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "smtp-tester %s\n\n", version)
 		fmt.Fprintf(os.Stderr, "Usage:\n  %s --smtphost=smtp.example.com --port=587 --sender=a@x.com --receiver=b@y.com\n\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "The password may also be supplied in the SMTP_PASSWORD environment\nvariable; it is used when -password is empty.\n\n")
 		fmt.Fprintf(os.Stderr, "Flags:\n")
 		flag.PrintDefaults()
 	}
@@ -87,6 +88,10 @@ func parseFlags() config {
 		fmt.Println("smtp-tester " + version)
 		os.Exit(0)
 	}
+
+	// A piped runner script owns stdin, so allow the password to come from the
+	// environment instead of interactive input or a command-line flag.
+	cfg.password = passwordFromEnv(cfg.password, os.Getenv)
 
 	var missing []string
 	if cfg.host == "" {
@@ -105,6 +110,15 @@ func parseFlags() config {
 	}
 
 	return cfg
+}
+
+// passwordFromEnv returns the explicit flag value when set, otherwise falls
+// back to SMTP_PASSWORD. Keeping it a pure function makes it easy to test.
+func passwordFromEnv(flagValue string, getenv func(string) string) string {
+	if flagValue != "" {
+		return flagValue
+	}
+	return getenv("SMTP_PASSWORD")
 }
 
 func logStep(cfg config, format string, args ...any) {

@@ -4,5 +4,10 @@
 # The piped runner must keep LF line endings; CRLF breaks `curl ... | sh`.
 *.sh text eol=lf
 
+# The Node CLI is launched directly by npm and npx; a CRLF shebang breaks it.
+cli/*.js text eol=lf
+src/*.js text eol=lf
+test/**/*.js text eol=lf
+
 # Prebuilt binaries must never be touched by line-ending normalization
 bin/* binary

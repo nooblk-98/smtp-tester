@@ -82,6 +82,32 @@ test('Ctrl+C cancels the prompt and restores the terminal', async () => {
   assert.equal(input.paused, true);
 });
 
+test('Ctrl+D on an empty line cancels the prompt like Ctrl+C', async () => {
+  const input = new FakeTTY();
+  const output = fakeOutput();
+  const pending = promptPassword({ input, output });
+
+  input.emit('data', Buffer.from('\u0004'));
+
+  await assert.rejects(pending, /password prompt cancelled/);
+  assert.equal(input.isRaw, false);
+  assert.equal(input.paused, true);
+});
+
+test('Ctrl+D after typing submits the value like Enter', async () => {
+  const input = new FakeTTY();
+  const output = fakeOutput();
+  const pending = promptPassword({ input, output });
+
+  input.emit('data', Buffer.from('secret'));
+  input.emit('data', Buffer.from('\u0004'));
+  const password = await pending;
+
+  assert.equal(password, 'secret');
+  assert.equal(input.isRaw, false);
+  assert.equal(input.paused, true);
+});
+
 test('refuses to prompt without a TTY', async () => {
   const input = new FakeTTY();
   input.isTTY = false;

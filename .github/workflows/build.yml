@@ -42,6 +42,18 @@ jobs:
 
           echo "version=$new" >> "$GITHUB_OUTPUT"
 
+  # The tag above is pushed with GITHUB_TOKEN, so it cannot start node.yml on
+  # its own; invoke the reusable Node workflow directly once it exists.
+  publish-npm:
+    needs: bump-version
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/node.yml
+    with:
+      version: ${{ needs.bump-version.outputs.version }}
+    secrets: inherit
+
   build:
     runs-on: ubuntu-latest
     strategy:

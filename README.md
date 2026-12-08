@@ -17,7 +17,7 @@ npx github:nooblk-98/smtp-tester --host=smtp.gmail.com --port=587 --user=me@exam
 After the package is published to npm, the scoped name is shorter:
 
 ```sh
-npx @nooblk-98/smtp-tester --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
+npx @lahiru98s/smtp-tester --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
 ```
 
 The unscoped `smtp-tester` name on npm belongs to another package, so use the scoped name; the command is still `smtp-tester`.
@@ -35,9 +35,9 @@ When `--user` is set and no password comes from `--password` or `SMTP_PASSWORD`,
 
 ### STARTTLS is required by default
 
-For plaintext connections, `--starttls` defaults to `true`: the CLI fails at the `STARTTLS` step and exits `1` if the server does not advertise STARTTLS, before it sends credentials or any `MAIL FROM`/`RCPT TO` command. It never silently downgrades to plaintext. For implicit TLS, usually port `465`, pass `--tls` instead.
+For plaintext connections, `--starttls` defaults to `true`; omitting the flag is the same as passing `--starttls`. The CLI fails at the `STARTTLS` step and exits `1` if the server does not advertise STARTTLS, before it sends credentials or any `MAIL FROM`/`RCPT TO` command. It never silently downgrades to plaintext. For implicit TLS, usually port `465`, pass `--tls` instead; `--no-starttls` is not needed there.
 
-If you deliberately need a plaintext session, such as an internal relay, opt out explicitly with `--no-starttls` or `--starttls=false`. Credentials over plaintext are still refused unless you also pass `--insecure`, and both flags should be used only on a trusted network.
+If you deliberately need a plaintext session, such as an internal relay, opt out explicitly with `--no-starttls` or `--starttls=false`. That switch only removes the STARTTLS requirement for a plaintext connection; it does not turn off certificate checking (that is `--insecure`) and it is not needed with `--tls`. Credentials over plaintext are still refused unless you also pass `--insecure`, and both flags should be used only on a trusted network.
 
 ## Why
 
@@ -166,7 +166,7 @@ smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [fla
 | `--user` | — | Username for `AUTH`, if the server requires authentication. |
 | `--password` | `SMTP_PASSWORD` | Password for `AUTH`. Falls back to the `SMTP_PASSWORD` environment variable when empty. |
 | `--tls` | `false` | Connect using implicit TLS (typically port `465`). |
-| `--starttls` | `true` | Require `STARTTLS`. Fails if the server does not advertise it, before credentials or mail commands. Use `--starttls=false` or `--no-starttls` to allow plaintext explicitly. |
+| `--starttls` | `true` | Require `STARTTLS`; omitting the flag keeps this on. Fails if the server does not advertise it, before credentials or mail commands. Use `--starttls=false` or `--no-starttls` to allow plaintext explicitly; neither affects `--tls` or certificate checks. |
 | `--insecure` | `false` | Skip TLS certificate verification. Useful for self-signed or internal relays. |
 | `--timeout` | `10s` | Connection and command timeout. Accepts Go-style durations such as `500ms` or `1m`; a bare number means seconds. |
 | `--send` | `false` | Actually deliver a test email to `--receiver` instead of stopping at `RSET`. |
@@ -250,4 +250,4 @@ go build -o smtp-tester .
 4. Also publishes the binaries and `SHA256SUMS` as assets on the separate, rolling `latest` release (stable URL, always overwritten). This is what `run.sh` and `run.ps1` download from.
 5. Commits the binaries into [`bin/`](bin/) on `main` as a secondary distribution path.
 
-The Node CLI has its own workflow, [`.github/workflows/node.yml`](.github/workflows/node.yml), which runs `npm test` on Linux, macOS and Windows with Node 18, 20 and 22. On `v*` tags it also publishes `@nooblk-98/smtp-tester` to npm with provenance, but only when the `NPM_TOKEN` secret is configured.
+The Node CLI has its own workflow, [`.github/workflows/node.yml`](.github/workflows/node.yml), which runs `npm test` on Linux, macOS and Windows with Node 18, 20 and 22. Once `build.yml` has created a `v*` tag, it calls that workflow again to publish `@lahiru98s/smtp-tester` to npm with provenance, but only when the `NPM_TOKEN` secret is configured. The tag is created with `GITHUB_TOKEN`, and GitHub does not start a second workflow for those events, which is why the publish is a direct reusable-workflow call rather than a tag trigger.

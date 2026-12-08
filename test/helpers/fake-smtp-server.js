@@ -12,7 +12,10 @@ function createFakeServer(options = {}) {
     helo = '250 fake\r\n',
     rcpt = '250 2.1.5 OK\r\n',
     dataReply = '250 2.0.0 Message accepted\r\n',
+    starttlsReply = '454 4.7.0 TLS not available\r\n',
+    starttlsExtra = '',
     authFailure = false,
+    authFailureReply = '535 5.7.8 Authentication credentials invalid\r\n',
     silent = false,
   } = options;
 
@@ -72,7 +75,7 @@ function createFakeServer(options = {}) {
         if (authStage === 'password') {
           authStage = null;
           socket.write(authFailure
-            ? '535 5.7.8 Authentication credentials invalid\r\n'
+            ? authFailureReply
             : '235 2.7.0 Authentication successful\r\n');
           continue;
         }
@@ -82,10 +85,10 @@ function createFakeServer(options = {}) {
         } else if (upper.startsWith('HELO ')) {
           socket.write(helo);
         } else if (upper === 'STARTTLS') {
-          socket.write('454 4.7.0 TLS not available\r\n');
+          socket.write(`${starttlsReply}${starttlsExtra}`);
         } else if (upper.startsWith('AUTH PLAIN')) {
           socket.write(authFailure
-            ? '535 5.7.8 Authentication credentials invalid\r\n'
+            ? authFailureReply
             : '235 2.7.0 Authentication successful\r\n');
         } else if (upper === 'AUTH LOGIN') {
           authStage = 'username';

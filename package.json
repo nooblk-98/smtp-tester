@@ -1,5 +1,5 @@
 {
-  "name": "@nooblk-98/smtp-tester",
+  "name": "@lahiru98s/smtp-tester",
   "version": "1.1.4",
   "description": "Test SMTP connectivity with a real handshake and per-step diagnostics",
   "keywords": [

@@ -20,14 +20,15 @@ function formatTimeout(milliseconds) {
 }
 
 // A line-oriented SMTP reader. The same object survives a STARTTLS upgrade:
-// detach() hands the underlying socket and any buffered bytes to a new
-// Connection built around the TLS socket.
+// detach() hands the underlying socket to a new Connection built around the
+// TLS socket. Plaintext bytes still buffered at that point are rejected, never
+// carried into the TLS session.
 class Connection {
-  constructor(socket, { timeoutMs, secure = false, initialBuffer = '' }) {
+  constructor(socket, { timeoutMs, secure = false }) {
     this.socket = socket;
     this.timeoutMs = timeoutMs;
     this.secure = secure;
-    this.buffer = initialBuffer;
+    this.buffer = '';
     this.waiters = [];
     this.error = null;
     this.closed = false;
@@ -176,13 +177,29 @@ class Connection {
     this.socket.removeListener('close', this.onClose);
     this.rejectWaiters(new Error('connection replaced during STARTTLS'));
 
-    const { socket, buffer } = this;
+    const { socket } = this;
     this.buffer = '';
-    return { socket, buffer };
+    return { socket };
+  }
+
+  // Bytes the server wrote after its 220 STARTTLS reply are plaintext, not
+  // TLS. A legitimate server sends nothing until the client's ClientHello, so
+  // anything still buffered is either a protocol error or an injection attempt
+  // and must not be replayed into the TLS session.
+  assertNoBufferedPlaintext() {
+    if (this.buffer.length > 0) {
+      throw new Error('server sent data after the STARTTLS reply');
+    }
   }
 
   async upgradeToTLS(host, insecure) {
-    const { socket, buffer } = this.detach();
+    // Let any data already in flight for this event-loop turn reach the
+    // buffer before deciding, then fail closed if the server sent extra
+    // plaintext bytes after its STARTTLS reply.
+    await new Promise((resolve) => setImmediate(resolve));
+    this.assertNoBufferedPlaintext();
+
+    const { socket } = this.detach();
     const tlsSocket = tls.connect({
       socket,
       servername: host,
@@ -191,7 +208,6 @@ class Connection {
     const connection = new Connection(tlsSocket, {
       timeoutMs: this.timeoutMs,
       secure: true,
-      initialBuffer: buffer,
     });
     await connection.waitForSecure();
     return connection;
@@ -362,9 +378,21 @@ function redactSecrets(text, secrets) {
   return redacted;
 }
 
+// Base64 tokens are redacted whatever their length. A plaintext password is
+// only redacted when it is long enough that replacing it cannot mangle an
+// unrelated server reply; a 1-3 character password is both low-risk and
+// impossible to scrub reliably from arbitrary text.
+function authSecrets(password, tokens) {
+  const secrets = tokens.filter(Boolean);
+  if (password.length >= 4) {
+    secrets.push(password);
+  }
+  return secrets;
+}
+
 async function authPlain(connection, username, password) {
   const token = Buffer.from(`\u0000${username}\u0000${password}`, 'utf8').toString('base64');
-  const secrets = [token, password];
+  const secrets = authSecrets(password, [token]);
   let reply;
   try {
     reply = await connection.sendCommand(`AUTH PLAIN ${token}`);
@@ -390,7 +418,7 @@ async function authPlain(connection, username, password) {
 async function authLogin(connection, username, password) {
   const encodedUsername = Buffer.from(username, 'utf8').toString('base64');
   const encodedPassword = Buffer.from(password, 'utf8').toString('base64');
-  const secrets = [encodedUsername, encodedPassword, password];
+  const secrets = authSecrets(password, [encodedUsername, encodedPassword]);
 
   const exchange = async (line) => {
     try {

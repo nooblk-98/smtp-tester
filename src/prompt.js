@@ -44,6 +44,16 @@ function promptPassword({ input = process.stdin, output = process.stderr, prompt
           finish(new Error('password prompt cancelled'));
           return;
         }
+        if (character === '\u0004') {
+          // Ctrl+D on an empty line cancels, matching the usual shell
+          // behaviour; with text already entered it submits the value.
+          if (value === '') {
+            finish(new Error('password prompt cancelled'));
+          } else {
+            finish();
+          }
+          return;
+        }
         if (character === '\r' || character === '\n') {
           finish();
           return;

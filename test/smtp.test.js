@@ -181,6 +181,24 @@ test('STARTTLS rejection names the STARTTLS step', async () => {
   });
 });
 
+test('STARTTLS rejects plaintext bytes injected after the 220 reply', async () => {
+  await withServer({
+    ehlo: ['250-fake greets you', '250-STARTTLS', '250 SIZE 1024'],
+    starttlsReply: '220 2.0.0 Ready to start TLS\r\n',
+    starttlsExtra: '250 injected greeting\r\n',
+  }, async ({ port, commands }) => {
+    await assert.rejects(
+      run(baseConfig(port, { starttls: true }), { write: () => {} }),
+      (error) => {
+        assert.equal(error.message, 'STARTTLS failed: server sent data after the STARTTLS reply');
+        return true;
+      },
+    );
+    assert.ok(!commands.some((command) => command.startsWith('AUTH')));
+    assert.ok(!commands.some((command) => command.startsWith('MAIL FROM:')));
+  });
+});
+
 test('STARTTLS fails closed when the server does not advertise it', async () => {
   await withServer({}, async ({ port, commands }) => {
     await assert.rejects(
@@ -230,6 +248,44 @@ test('a rejected greeting is reported with its reply', async () => {
     await assert.rejects(
       run(baseConfig(port), { write: () => {} }),
       /greeting failed: 554 5\.3\.2/,
+    );
+  });
+});
+
+test('redacts the base64 AUTH token but leaves a very short password alone', async () => {
+  const password = 'ab';
+  const token = Buffer.from(`\u0000me\u0000${password}`, 'utf8').toString('base64');
+
+  await withServer({
+    ehlo: ['250-fake greets you', '250-AUTH PLAIN LOGIN', '250 SIZE 1024'],
+    authFailure: true,
+    authFailureReply: `535 5.7.8 rejected ${token} for user ${password}\r\n`,
+  }, async ({ port }) => {
+    await assert.rejects(
+      run(baseConfig(port, { user: 'me', password, insecure: true }), { write: () => {} }),
+      (error) => {
+        assert.ok(!error.message.includes(token), 'base64 token must be redacted');
+        assert.match(error.message, /\[redacted\]/);
+        assert.match(error.message, /for user ab/);
+        return true;
+      },
+    );
+  });
+});
+
+test('redacts a plaintext password of four characters or more', async () => {
+  await withServer({
+    ehlo: ['250-fake greets you', '250-AUTH PLAIN LOGIN', '250 SIZE 1024'],
+    authFailure: true,
+    authFailureReply: '535 5.7.8 rejected password hunter2\r\n',
+  }, async ({ port }) => {
+    await assert.rejects(
+      run(baseConfig(port, { user: 'me', password: 'hunter2', insecure: true }), { write: () => {} }),
+      (error) => {
+        assert.doesNotMatch(error.message, /hunter2/);
+        assert.match(error.message, /password \[redacted\]/);
+        return true;
+      },
     );
   });
 });

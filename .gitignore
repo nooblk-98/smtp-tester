@@ -1,3 +1,5 @@
 dist/
 *.exe
 !bin/*.exe
+node_modules/
+*.tgz

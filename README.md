@@ -2,20 +2,49 @@
 
 A tiny, dependency-free command-line tool for testing SMTP server connectivity. It performs a real SMTP handshake — connect, `EHLO`, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO` — and reports exactly where it succeeds or fails, without sending an actual email unless you ask it to.
 
-No installation is required: prebuilt binaries for Linux, macOS, and Windows are published automatically on every push, so you can download and run a single executable on any machine.
+It runs as a pure JavaScript CLI on Node.js 18 or later, with no runtime dependencies, or as a prebuilt standalone binary on Linux, macOS and Windows.
+
+## Run with npx
+
+The Node CLI uses only Node built-ins, so the only requirement is Node.js 18 or newer. It runs the same way on macOS, Linux and Windows.
+
+Run it straight from GitHub (available as soon as this is merged to `main`):
+
+```sh
+npx github:nooblk-98/smtp-tester --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
+```
+
+After the package is published to npm, the scoped name is shorter:
+
+```sh
+npx @nooblk-98/smtp-tester --host=smtp.gmail.com --port=587 --user=me@example.com --sender=me@example.com --receiver=you@example.com
+```
+
+The unscoped `smtp-tester` name on npm belongs to another package, so use the scoped name; the command is still `smtp-tester`.
+
+In a clone, run the same CLI or the test suite:
+
+```sh
+npm start -- --host=smtp.example.com --sender=me@example.com --receiver=you@example.com
+npm test
+```
+
+### Interactive password prompt
+
+When `--user` is set and no password comes from `--password` or `SMTP_PASSWORD`, `smtp-tester` prompts for the password and does not echo what you type. The prompt only appears when stdin is an interactive terminal, so piped scripts never hang waiting for input. You can also supply the password through `SMTP_PASSWORD`; an explicit `--password` wins when both are set, but prefer the prompt or the environment variable so the password does not end up in shell history or the process list.
 
 ## Why
 
 Diagnosing "email isn't sending" problems usually means reaching for a full mail client, writing a throwaway script, or digging through application logs. `smtp-tester` isolates the SMTP layer so you can answer a narrow question fast: can this host, on this port, with these credentials, actually talk to the mail server?
 
-- Single static binary, no runtime or dependencies to install.
+- Single static binary or a dependency-free Node CLI, with no runtime libraries to install.
 - Reports failures per SMTP step (connect, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`), not just a generic timeout.
 - Safe by default — it does not send a message unless you explicitly pass `--send`.
 - Scriptable: exits `0` on success, `1` on failure, and `2` on bad usage.
 
 ## One-command run
 
-Nothing to install: no Go, Node or Docker required. These commands use `curl` (present on macOS and most Linux distributions) to download the matching prebuilt binary into a fresh temporary folder, verify its SHA-256 checksum, run it with your arguments, and delete the folder afterwards. The binary is fetched to a temporary folder and removed when the run finishes; the checksum is verified before anything executes, and a missing or mismatched checksum aborts the run.
+Prefer a standalone binary? These commands need no Go, Node or Docker: they use `curl` (present on macOS and most Linux distributions) to download the matching prebuilt binary into a fresh temporary folder, verify its SHA-256 checksum, run it with your arguments, and delete the folder afterwards. The binary is fetched to a temporary folder and removed when the run finishes; the checksum is verified before anything executes, and a missing or mismatched checksum aborts the run.
 
 **Linux and macOS** (amd64 and arm64):
 
@@ -131,12 +160,13 @@ smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [fla
 | `--user` | — | Username for `AUTH`, if the server requires authentication. |
 | `--password` | `SMTP_PASSWORD` | Password for `AUTH`. Falls back to the `SMTP_PASSWORD` environment variable when empty. |
 | `--tls` | `false` | Connect using implicit TLS (typically port `465`). |
-| `--starttls` | `true` | Upgrade the connection with `STARTTLS` if the server offers it. |
+| `--starttls` | `true` | Upgrade the connection with `STARTTLS` if the server offers it. Use `--starttls=false` or `--no-starttls` to disable it. |
 | `--insecure` | `false` | Skip TLS certificate verification. Useful for self-signed or internal relays. |
-| `--timeout` | `10s` | Connection and command timeout. |
+| `--timeout` | `10s` | Connection and command timeout. Accepts Go-style durations such as `500ms` or `1m`; a bare number means seconds. |
 | `--send` | `false` | Actually deliver a test email to `--receiver` instead of stopping at `RSET`. |
 | `--verbose` | `false` | Print each SMTP step as it happens. |
 | `--version` | — | Print the version and exit. |
+| `--help`, `-h` | — | Print usage and exit. |
 
 ### Examples
 
@@ -180,6 +210,17 @@ Exit codes are `0` on success, `1` on failure, and `2` for bad usage, making the
 
 ## Building from source
 
+### Node.js CLI
+
+Requires Node.js 18 or later. There are no dependencies to install.
+
+```bash
+npm start -- --host=smtp.example.com --sender=me@example.com --receiver=you@example.com
+npm test
+```
+
+### Go binary
+
 Requires Go 1.22 or later.
 
 ```bash
@@ -195,3 +236,5 @@ go build -o smtp-tester .
 3. Cuts a pinned, versioned GitHub Release for that tag with the build assets and `SHA256SUMS`, and marks it as the repo's "Latest" release.
 4. Also publishes the binaries and `SHA256SUMS` as assets on the separate, rolling `latest` release (stable URL, always overwritten). This is what `run.sh` and `run.ps1` download from.
 5. Commits the binaries into [`bin/`](bin/) on `main` as a secondary distribution path.
+
+The Node CLI has its own workflow, [`.github/workflows/node.yml`](.github/workflows/node.yml), which runs `npm test` on Linux, macOS and Windows with Node 18, 20 and 22. On `v*` tags it also publishes `@nooblk-98/smtp-tester` to npm with provenance, but only when the `NPM_TOKEN` secret is configured.

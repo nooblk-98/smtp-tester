@@ -1,0 +1,38 @@
+{
+  "name": "@nooblk-98/smtp-tester",
+  "version": "1.1.4",
+  "description": "Test SMTP connectivity with a real handshake and per-step diagnostics",
+  "keywords": [
+    "smtp",
+    "email",
+    "cli",
+    "diagnostics",
+    "starttls"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nooblk-98/smtp-tester.git"
+  },
+  "bugs": {
+    "url": "https://github.com/nooblk-98/smtp-tester/issues"
+  },
+  "homepage": "https://github.com/nooblk-98/smtp-tester#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "bin": {
+    "smtp-tester": "cli/smtp-tester.js"
+  },
+  "files": [
+    "cli/",
+    "src/",
+    "README.md"
+  ],
+  "scripts": {
+    "start": "node cli/smtp-tester.js",
+    "test": "node --test test/args.test.js test/smtp.test.js test/prompt.test.js test/cli.test.js"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

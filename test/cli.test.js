@@ -62,6 +62,31 @@ test('an injected sender address exits 2 before connecting', async () => {
   assert.match(result.stderr, /invalid --sender address: must not contain CR, LF, "<" or ">"/);
 });
 
+test('defaults to requiring STARTTLS and fails before mail commands', async () => {
+  const fake = createFakeServer({
+    ehlo: ['250-fake greets you', '250 SIZE 1024'],
+  });
+  const port = await fake.listen();
+
+  try {
+    const result = await runCli([
+      '--host=127.0.0.1',
+      `--port=${port}`,
+      '--sender=me@example.com',
+      '--receiver=you@example.com',
+    ]);
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /\u274c FAILED: STARTTLS failed: server does not advertise STARTTLS; refusing to continue in plaintext/,
+    );
+    assert.ok(!fake.commands.some((command) => command.startsWith('MAIL FROM:')));
+  } finally {
+    await fake.close();
+  }
+});
+
 test('runs a full handshake against a local fake server', async () => {
   const fake = createFakeServer({
     ehlo: ['250-fake greets you', '250 SIZE 1024'],
@@ -74,6 +99,7 @@ test('runs a full handshake against a local fake server', async () => {
       `--port=${port}`,
       '--sender=me@example.com',
       '--receiver=you@example.com',
+      '--no-starttls',
     ]);
 
     assert.equal(result.status, 0, result.stderr);
@@ -98,6 +124,7 @@ test('--send reports the delivered test email', async () => {
       '--sender=me@example.com',
       '--receiver=you@example.com',
       '--send',
+      '--starttls=false',
     ]);
 
     assert.equal(result.status, 0, result.stderr);
@@ -124,6 +151,7 @@ test('authentication succeeds but the password never appears in output', async (
       '--password=super-secret-password',
       '--insecure',
       '--verbose',
+      '--no-starttls',
     ]);
 
     assert.equal(result.status, 0, result.stderr);
@@ -147,6 +175,7 @@ test('an SMTP failure exits 1 and names the failing step', async () => {
       `--port=${port}`,
       '--sender=me@example.com',
       '--receiver=you@example.com',
+      '--no-starttls',
     ]);
 
     assert.equal(result.status, 1);

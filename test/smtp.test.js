@@ -21,7 +21,7 @@ function baseConfig(port, overrides = {}) {
     password: '',
     timeoutMs: 1_000,
     tls: false,
-    starttls: true,
+    starttls: false,
     insecure: false,
     verbose: false,
     send: false,
@@ -175,9 +175,44 @@ test('STARTTLS rejection names the STARTTLS step', async () => {
     ehlo: ['250-fake greets you', '250-STARTTLS', '250 SIZE 1024'],
   }, async ({ port }) => {
     await assert.rejects(
-      run(baseConfig(port), { write: () => {} }),
+      run(baseConfig(port, { starttls: true }), { write: () => {} }),
       /STARTTLS failed: 454 4\.7\.0/,
     );
+  });
+});
+
+test('STARTTLS fails closed when the server does not advertise it', async () => {
+  await withServer({}, async ({ port, commands }) => {
+    await assert.rejects(
+      run(baseConfig(port, { starttls: true }), { write: () => {} }),
+      /STARTTLS failed: server does not advertise STARTTLS; refusing to continue in plaintext/,
+    );
+    assert.ok(!commands.includes('RSET'));
+    assert.ok(!commands.some((command) => command.startsWith('MAIL FROM:')));
+  });
+});
+
+test('STARTTLS fails before AUTH even with --insecure', async () => {
+  await withServer({}, async ({ port, commands }) => {
+    await assert.rejects(
+      run(baseConfig(port, {
+        starttls: true,
+        user: 'me',
+        password: 'secret',
+        insecure: true,
+      }), { write: () => {} }),
+      /STARTTLS failed: server does not advertise STARTTLS/,
+    );
+    assert.ok(!commands.some((command) => command.startsWith('AUTH')));
+  });
+});
+
+test('explicit --no-starttls allows the plaintext handshake', async () => {
+  await withServer({}, async ({ port, commands }) => {
+    await run(baseConfig(port, { starttls: false }), { write: () => {} });
+
+    assert.ok(commands.includes('RSET'));
+    assert.ok(commands.includes('QUIT'));
   });
 });
 

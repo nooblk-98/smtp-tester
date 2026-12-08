@@ -504,7 +504,10 @@ async function run(config, options = {}) {
         logStep('\u2192 TLS handshake complete');
         capabilities = await ehloOrHelo(connection);
       } else {
-        logStep('\u2192 Server does not advertise STARTTLS, continuing in plaintext');
+        throw new Error(
+          'STARTTLS failed: server does not advertise STARTTLS; refusing to continue in plaintext '
+          + '(use --no-starttls or --starttls=false to allow an unencrypted session)',
+        );
       }
     }
 

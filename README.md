@@ -33,13 +33,19 @@ npm test
 
 When `--user` is set and no password comes from `--password` or `SMTP_PASSWORD`, `smtp-tester` prompts for the password and does not echo what you type. The prompt only appears when stdin is an interactive terminal, so piped scripts never hang waiting for input. You can also supply the password through `SMTP_PASSWORD`; an explicit `--password` wins when both are set, but prefer the prompt or the environment variable so the password does not end up in shell history or the process list.
 
+### STARTTLS is required by default
+
+For plaintext connections, `--starttls` defaults to `true`: the CLI fails at the `STARTTLS` step and exits `1` if the server does not advertise STARTTLS, before it sends credentials or any `MAIL FROM`/`RCPT TO` command. It never silently downgrades to plaintext. For implicit TLS, usually port `465`, pass `--tls` instead.
+
+If you deliberately need a plaintext session, such as an internal relay, opt out explicitly with `--no-starttls` or `--starttls=false`. Credentials over plaintext are still refused unless you also pass `--insecure`, and both flags should be used only on a trusted network.
+
 ## Why
 
 Diagnosing "email isn't sending" problems usually means reaching for a full mail client, writing a throwaway script, or digging through application logs. `smtp-tester` isolates the SMTP layer so you can answer a narrow question fast: can this host, on this port, with these credentials, actually talk to the mail server?
 
 - Single static binary or a dependency-free Node CLI, with no runtime libraries to install.
 - Reports failures per SMTP step (connect, `STARTTLS`, `AUTH`, `MAIL FROM`, `RCPT TO`), not just a generic timeout.
-- Safe by default — it does not send a message unless you explicitly pass `--send`.
+- Safe by default — it does not send a message unless you explicitly pass `--send`, and it requires STARTTLS unless you explicitly opt out.
 - Scriptable: exits `0` on success, `1` on failure, and `2` on bad usage.
 
 ## One-command run
@@ -160,7 +166,7 @@ smtp-tester --smtphost=<host> --port=<port> --sender=<from> --receiver=<to> [fla
 | `--user` | — | Username for `AUTH`, if the server requires authentication. |
 | `--password` | `SMTP_PASSWORD` | Password for `AUTH`. Falls back to the `SMTP_PASSWORD` environment variable when empty. |
 | `--tls` | `false` | Connect using implicit TLS (typically port `465`). |
-| `--starttls` | `true` | Upgrade the connection with `STARTTLS` if the server offers it. Use `--starttls=false` or `--no-starttls` to disable it. |
+| `--starttls` | `true` | Require `STARTTLS`. Fails if the server does not advertise it, before credentials or mail commands. Use `--starttls=false` or `--no-starttls` to allow plaintext explicitly. |
 | `--insecure` | `false` | Skip TLS certificate verification. Useful for self-signed or internal relays. |
 | `--timeout` | `10s` | Connection and command timeout. Accepts Go-style durations such as `500ms` or `1m`; a bare number means seconds. |
 | `--send` | `false` | Actually deliver a test email to `--receiver` instead of stopping at `RSET`. |
@@ -187,10 +193,17 @@ smtp-tester --smtphost=smtp.gmail.com --port=465 --tls \
   --sender=me@example.com --receiver=you@example.com
 ```
 
-Self-signed or internal relay, verbose output:
+Self-signed STARTTLS relay, verbose output:
 
 ```bash
 smtp-tester --smtphost=mail.internal --port=25 --insecure --verbose \
+  --sender=me@internal --receiver=you@internal
+```
+
+Plaintext relay that does not offer STARTTLS, opted out explicitly:
+
+```bash
+smtp-tester --smtphost=mail.internal --port=25 --no-starttls --verbose \
   --sender=me@internal --receiver=you@internal
 ```
 

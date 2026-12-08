@@ -283,7 +283,7 @@ function printUsage(stream) {
   stream.write('  --tls\n');
   stream.write('        Connect using implicit TLS (e.g. port 465)\n');
   stream.write('  --starttls\n');
-  stream.write('        Upgrade with STARTTLS if the server offers it (default true; use --no-starttls to disable)\n');
+  stream.write('        Require STARTTLS and fail if the server does not advertise it (default true; use --no-starttls to allow plaintext)\n');
   stream.write('  --insecure\n');
   stream.write('        Skip TLS certificate verification\n');
   stream.write('  --verbose\n');
